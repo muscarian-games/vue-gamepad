@@ -1,6 +1,6 @@
 /*!
  * vue-gamepad v2.0.0-beta.6
- * (c) 2022 Aaron Kirkham <aaron@kirkh.am>
+ * (c) 2026 Aaron Kirkham <aaron@kirkh.am>
  * Released under the MIT License.
  */
 (function (global, factory) {
@@ -82,6 +82,7 @@
         return tmp || def;
     }
 
+    var CONNECTION_CHECK_MS = 1000;
     function VueGamepadFactory (options) {
         if (options === void 0) { options = DefaultOptions; }
         return (function () {
@@ -92,13 +93,8 @@
                 this.currentLayer = '';
                 this.prevLayers = {};
                 this.vnodeLayers = {};
-                var onConnected = function () {
-                    document.body.classList.add(options.classPrefix + "-connected");
-                    if (typeof options.onGamepadConnected === 'function') {
-                        options.onGamepadConnected();
-                    }
-                };
-                window.addEventListener('gamepadconnected', onConnected);
+                this.looping = false;
+                window.addEventListener('gamepadconnected', function () { return _this.startLoop(); });
                 window.addEventListener('gamepaddisconnected', function () {
                     var gamepads = _this.getGamepads();
                     if (gamepads.length === 0) {
@@ -108,21 +104,36 @@
                         options.onGamepadDisconnected();
                     }
                 });
-                var isChrome = Boolean(window.chrome);
-                if (isChrome) {
-                    var previousNumber_1 = 0;
-                    setInterval(function () {
-                        var gamepads = navigator.getGamepads();
-                        if (gamepads.length !== previousNumber_1) {
-                            if (gamepads.length > previousNumber_1) {
-                                onConnected();
-                            }
-                            previousNumber_1 = gamepads.length;
-                        }
-                    }, 6 * 1000);
-                }
-                requestAnimationFrame(this.update.bind(this));
+                setInterval(function () {
+                    if (!_this.looping && _this.getGamepads().length > 0) {
+                        _this.startLoop();
+                    }
+                }, CONNECTION_CHECK_MS);
+                this.startLoop();
             }
+            VueGamepad.prototype.startLoop = function () {
+                var _this = this;
+                if (this.looping || this.getGamepads().length === 0) {
+                    return;
+                }
+                this.looping = true;
+                document.body.classList.add(options.classPrefix + "-connected");
+                if (typeof options.onGamepadConnected === 'function') {
+                    options.onGamepadConnected();
+                }
+                requestAnimationFrame(function () { return _this.tick(); });
+            };
+            VueGamepad.prototype.tick = function () {
+                var _this = this;
+                if (this.getGamepads().length === 0) {
+                    this.looping = false;
+                    document.body.classList.remove(options.classPrefix + "-connected");
+                    this.holding = {};
+                    return;
+                }
+                this.update();
+                requestAnimationFrame(function () { return _this.tick(); });
+            };
             VueGamepad.prototype.getGamepads = function () {
                 var gamepads = navigator.getGamepads();
                 return __spreadArrays(gamepads).filter(function (pad) { return pad !== null; });
@@ -257,7 +268,6 @@
                         }
                     });
                 });
-                requestAnimationFrame(this.update.bind(this));
             };
             return VueGamepad;
         }());

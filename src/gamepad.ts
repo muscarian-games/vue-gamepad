@@ -2,6 +2,9 @@ import { DirectiveBinding, VNode } from 'vue';
 import { set, get } from './utils';
 import { DefaultOptions, getAxisNameFromValue, getAxisNames } from './options';
 
+/** How often to look for a gamepad whose 'gamepadconnected' event never came. */
+export const CONNECTION_CHECK_MS = 1000;
+
 export const enum BindingResult {
   InvalidArg,
   InvalidCallback,
@@ -15,20 +18,14 @@ export default function(options: VueGamepadOptions = DefaultOptions) {
     currentLayer = '';
     prevLayers: { [layer: string]: string } = {};
     vnodeLayers: { [layer: string]: VNode[] } = {};
+    /** True while the requestAnimationFrame loop is scheduled. It runs only while a gamepad is connected. */
+    looping = false;
 
     constructor() {
       /**
        * A gamepad was connected
        */
-
-      const onConnected = () => {
-        document.body.classList.add(`${options.classPrefix}-connected`);
-        if (typeof options.onGamepadConnected === 'function') {
-          options.onGamepadConnected();
-        }
-      };
-
-      window.addEventListener('gamepadconnected', onConnected);
+      window.addEventListener('gamepadconnected', () => this.startLoop());
 
       /**
        * A gamepad was disconnected
@@ -43,24 +40,49 @@ export default function(options: VueGamepadOptions = DefaultOptions) {
         }
       });
 
-      // Chrome does not handle the 'gamepadconnected' event well:
-      // https://stackoverflow.com/a/45341610
-      const isChrome = Boolean((window as any).chrome);
-      if (isChrome) {
-        let previousNumber = 0;
-        setInterval(() => {
-          const gamepads = navigator.getGamepads()
-          if (gamepads.length !== previousNumber) {
-            if (gamepads.length > previousNumber) {
-              onConnected()
-            }
-            previousNumber = gamepads.length
-          }
-        }, 6 * 1000)
-      }
+      // 'gamepadconnected' is not reliable in every browser (https://stackoverflow.com/a/45341610),
+      // so also check once a second. Counting non-null pads matters: Chrome's getGamepads()
+      // always has 4 slots, connected or not.
+      setInterval(() => {
+        if (!this.looping && this.getGamepads().length > 0) {
+          this.startLoop();
+        }
+      }, CONNECTION_CHECK_MS);
 
-      // run!
-      requestAnimationFrame(this.update.bind(this));
+      // A pad may already be exposed (Firefox after a reload).
+      this.startLoop();
+    }
+
+    /**
+     * Start polling every frame, if a gamepad is connected and the loop is not already running.
+     * Announces the connection once per connect.
+     */
+    startLoop(): void {
+      if (this.looping || this.getGamepads().length === 0) {
+        return;
+      }
+      this.looping = true;
+      document.body.classList.add(`${options.classPrefix}-connected`);
+      if (typeof options.onGamepadConnected === 'function') {
+        options.onGamepadConnected();
+      }
+      requestAnimationFrame(() => this.tick());
+    }
+
+    /**
+     * One frame of the loop. Stops when the last gamepad is gone, so an idle page with no
+     * gamepad does no per-frame work.
+     */
+    tick(): void {
+      if (this.getGamepads().length === 0) {
+        this.looping = false;
+        document.body.classList.remove(`${options.classPrefix}-connected`);
+        // Held buttons can't be released now; forget them so the next press is a first press.
+        this.holding = {};
+        return;
+      }
+      this.update();
+      requestAnimationFrame(() => this.tick());
     }
 
     /**
@@ -300,8 +322,6 @@ export default function(options: VueGamepadOptions = DefaultOptions) {
           }
         });
       });
-
-      requestAnimationFrame(this.update.bind(this));
     }
   };
 }
